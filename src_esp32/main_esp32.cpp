@@ -1,40 +1,95 @@
 #include <Arduino.h>
 #include <HardwareSerial.h>
 #include "wifi_access_point.h"
+#include "LoRa_rx.h"
+#include <SPI.h>
 
-// Assign the ESP32 pins connected to the Teensy TX and RX pins.
-const int ESP_TX_PIN = 5; // GPIO pins, not the D pins 
-const int ESP_RX_PIN = 6;
-const int led = 8;
 
-HardwareSerial uartTeensy(2);
+uint32_t lastCMDSend = 0;
+int startResends = 0; // number of times the ESP will send the cmd
+bool lastWant = false;
+bool send_stopping = false;
+
+// PROTOTYPING =======================================================
+#define CMD_PIN 7 // makeshift switch. GND = STOP, 3.3V  START
+// checks for the switch pin voltage, 50ms min to activate
+bool ctrlPinWantsRun() {
+    static bool stable = false;
+    static bool lastRaw = false;
+    static uint32_t changedAt = 0;
+
+    bool raw = digitalRead(CMD_PIN);
+    if (raw != lastRaw) { lastRaw = raw; changedAt = millis(); }
+    if (millis() - changedAt > 50) stable = lastRaw;
+    return stable;
+}
 
 void setup()
 {
+    pinMode(CMD_PIN, INPUT_PULLDOWN);
+
     Serial.begin(115200);
-    uartTeensy.begin(115200, SERIAL_8N1, ESP_RX_PIN, ESP_TX_PIN);
-
-    pinMode(led, OUTPUT);
-    delay(2000);
-
+    unsigned long t0 = millis();
+    while (!Serial && millis() - t0 < 5000) delay(10);
+    delay(1000);
+    
+    if (!loraRxInit()) {
+        while (true) {
+            Serial.println("LoRa (ESP32) init FAILED");
+            delay(1000);
+        }
+    }
+    Serial.println("LoRa (ESP32) init OK");
     wifiAccessPointSetup();
     
 }
 
 void loop()
 {
-    while (uartTeensy.available())
-    {
-        Serial.write(uartTeensy.read());
+
+    packet p;
+    bool isData = false;
+    uint8_t acknolwedgement = 0;
+    
+    wifiAccessPointLoop();
+
+    if (loraRxPoll(p, isData, acknolwedgement)){ // if the packet is data, print it
+        if (isData) {
+            Serial.printf("seq=%u t=%lu ax=%.3f\n", p.seq_no, (unsigned long)p.t_ms, p.ax);
+            wifiSetData(p);
+        }
+        else if (acknolwedgement == CMD_ACKNOLWEDGED){
+            send_stopping = false; // stop sending STOP, since it was acknowledged
+            Serial.println("Teensy Stopped");
+        }
     }
 
-    digitalWrite(led, HIGH);
+    bool on_switch = ctrlPinWantsRun(); // if the switch is set to START, send the start command 
+    bool on_wifi = wifiWantsRun(); // testing wifi
 
-    //delay(1000);
-    //Serial.println("Loop is running...");
+    // also, reset the send counter
+    if (on_switch != lastWant){
+        lastWant = on_switch;
+        if (on_switch){
+            send_stopping = false;
+            startResends = 20;
+        }
+        else{
+            startResends = 0;
+            send_stopping = true;
+        }
+    }
 
-    
-
-    wifiAccessPointLoop();
+    if (millis() - lastCMDSend > 150){
+        if (send_stopping){
+            loraSendCommand(CMD_STOP);
+            lastCMDSend = millis();
+        }
+        else if (startResends > 0){
+            loraSendCommand(CMD_START);
+            lastCMDSend = millis();
+            startResends--;
+        }
+    }
 
 }
