@@ -279,6 +279,7 @@ void loop()
     dataFile.print(wy, 3);
     dataFile.print(",");
     dataFile.print(wz, 3);
+    dataFile.print(",");
     dataFile.print(strain_reading_1);
     dataFile.print(",");
     dataFile.print(strain_reading_2);
