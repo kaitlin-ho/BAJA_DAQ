@@ -7,9 +7,28 @@
 #include "utils.h"
 #include "LoRa_tx.h"
 #include "packet_struct.h"
+#include <HX711.h>
+
+// Rapid JSON library
+#include "rapidjson/document.h"
+#include "rapidjson/writer.h"
+#include "rapidjson/stringbuffer.h"
 
 #define SAMPLE_RATE_HZ 80 
 // should be around 12.5ms per sample (80Hz)
+#define HX711_1_SCK 41
+#define HX711_1_DAT 40
+#define HX711_2_SCK 39
+#define HX711_2_DAT 38
+// Initialization for HX711
+HX711 SG1;
+HX711 SG2;
+float GF = 2.3;
+float adc_gain = 128.0;
+double strain_reading_1;
+double strain_reading_2;
+long strain_raw_1;
+long strain_raw_2;
 
 char Filename[32];
 File dataFile; // Instantiate the file
@@ -78,6 +97,7 @@ void startLogging(){
   buildFilename();
 
   dataFile = SD.open(Filename, FILE_WRITE); //open the file
+
   // check if it exists, then creates it if it doesn't
   if (!dataFile)
   {
@@ -88,7 +108,7 @@ void startLogging(){
   // set up file headers
   dataFile.println("Time(ms), a_x, a_y, a_z, w_x, w_y, w_z");
   dataFile.flush();
-
+  
   Serial.println("Logging MPU data...");
 
   // start sampling timer
@@ -138,6 +158,9 @@ void setup()
     while (true) delay(1000);
   }
 
+  // Initialize JSON file 
+
+
   // LoRA initialization
   if (!loraTxInit()) {
     Serial.println("LoRa (TEENSY) init FAILED");
@@ -146,6 +169,12 @@ void setup()
   else{
     Serial.println("LoRa init SUCCESSFUL");
   }
+
+  // HX711 intialization 
+  SG1.begin(HX711_1_DAT, HX711_1_SCK);
+  SG2.begin(HX711_2_DAT, HX711_2_SCK);
+  SG1.tare(10); // tares by reading 10 values
+  SG2.tare(10); 
 
 }
 
@@ -176,6 +205,7 @@ void loop()
   {
     sampleDue = false; // if we need to sample, reset the flag to false
 
+    // ACCELERATION ------------------------------------------
     float ax, ay, az, wx, wy, wz; // instantiate variables for acceleration and angular velocity
     readMPU(ax, ay, az, wx, wy, wz); // reads information from sensor 
 
@@ -191,22 +221,50 @@ void loop()
     ay = calibrate_acceleration(ay, c_y, Q_y);
     az = calibrate_acceleration(az, c_z, Q_z);
 
+    // STRAIN -------------------------------------------------
+    
+    if (SG1.is_ready() & SG2.is_ready()){
+
+      strain_raw_1 = SG1.read();
+      strain_raw_2 = SG2.read();
+
+      strain_reading_1 = SG1.get_value();
+      strain_reading_2 = SG2.get_value();
+
+      Serial.printf("Raw Reading for SG1: %ld \n", strain_raw_1);
+      Serial.printf("Raw Reading for SG2: %ld \n", strain_raw_2);
+    }
+    else{
+      Serial.println("Strain Gauges Not Ready");
+    }
+
+    // BY CHAT ===========================================================
+    float bridgeRatio = (float)strain_reading_1 / (16777216.0 * adc_gain);
+
+    float strain = bridgeRatio / GF;
+
+    float microstrain = strain * 1000000.0f;
+
+    Serial.print("Strain: ");
+    Serial.print(microstrain, 2);
+    Serial.println(" microstrain");
+
     unsigned long timeMs = millis();
 
     Serial.print("Time(ms)=");
     Serial.println(timeMs);
-    Serial.print("a_x=");
-    Serial.print(ax, 3);
-    Serial.print(",a_y=");
-    Serial.print(ay, 3);
-    Serial.print(",a_z=");
-    Serial.println(az, 3);
-    Serial.print("w_x=");
-    Serial.print(wx, 3);
-    Serial.print(",w_y=");
-    Serial.print(wy, 3);
-    Serial.print(",w_z=");
-    Serial.println(wz, 3);
+    // Serial.print("a_x=");
+    // Serial.print(ax, 3);
+    // Serial.print(",a_y=");
+    // Serial.print(ay, 3);
+    // Serial.print(",a_z=");
+    // Serial.println(az, 3);
+    // Serial.print("w_x=");
+    // Serial.print(wx, 3);
+    // Serial.print(",w_y=");
+    // Serial.print(wy, 3);
+    // Serial.print(",w_z=");
+    // Serial.println(wz, 3);
 
     dataFile.print(timeMs);
     dataFile.print(",");
@@ -220,7 +278,15 @@ void loop()
     dataFile.print(",");
     dataFile.print(wy, 3);
     dataFile.print(",");
-    dataFile.println(wz, 3);
+    dataFile.print(wz, 3);
+    dataFile.print(strain_reading_1);
+    dataFile.print(",");
+    dataFile.print(strain_reading_2);
+    dataFile.print(",");
+    dataFile.print(strain_raw_1);
+    dataFile.print(",");
+    dataFile.println(strain_raw_2);
+
 
     // Data Transmission
     if (++num_send >= 5){
