@@ -7,6 +7,7 @@
 #include "utils.h"
 #include "LoRa_tx.h"
 #include "packet_struct.h"
+#include "run_index.h"
 
 #define SAMPLE_RATE_HZ 80 
 // should be around 12.5ms per sample (80Hz)
@@ -104,6 +105,9 @@ void stopLogging(){
   dataFile.flush();
   dataFile.close();
   running = false;
+  if (!refreshRunIndex(Filename)) {
+    Serial.println("ERROR: could not update the CSV run index.");
+  }
 }
 
 // main() functions
@@ -158,6 +162,7 @@ void loop()
   // if the teensy is not running, wait for an incoming start command
   // if there is no incoming start command, continue looping 
   if (!running){
+    pollRunMetadata();
     if (cmd == CMD_START) startLogging();
     else if (cmd == CMD_STOP) loraTxSendAcknowledgement(CMD_ACKNOLWEDGED); // sends STOPPED signal
     return;
