@@ -2,7 +2,6 @@
 #include <Wire.h>
 #include <Adafruit_Sensor.h>
 //#include <utility/imumaths.h>
-#include <Adafruit_MLX90614.h>
 #include <RH_RF95.h>
 #include <SPI.h>
 #include <SD.h>
@@ -10,7 +9,7 @@
 #include "LoRa_tx.h"
 #include "packet_struct.h"
 #include "run_index.h"
-#include "Adafruit_BNO08x.h"
+#include <Adafruit_BNO08x.h>
 #include <HX711.h>
 #include "Adafruit_MLX90614.h"
 
@@ -20,16 +19,24 @@
 #include "rapidjson/stringbuffer.h"
 
 #define SAMPLE_RATE_HZ 80 
+#define HX711_1_SCK 41
+#define HX711_1_DAT 40
+#define HX711_2_SCK 39
+#define HX711_2_DAT 38
+#define BNO085_CS   14
+#define BNO085_INT  15
+#define BNO085_RST  16
 
-Adafruit_BNO08x bno08x(1);
-sh2_SensorValue_t sensorValue;
 
 const int   PIN        = 26;       // A12
 const float VREF       = 3.3f;     // Teensy ADC reference
-const float DIV_RATIO  = 0.66f;   // (1k + 2k) / 2k
+const float DIV_RATIO  = 2.0/3.0f;   // (1k + 2k) / 2k
 const float V_MIN      = 0.5f;     // sensor output at 0 psi
-const float V_MAX      = 4.5f;     // sensor output at full scale
+const float V_MAX      = 5.0f;     // sensor output at full scale
 const float PSI_MAX    = 1500.0f;
+const float PN   = 260.0f;
+const float ATM  = 1.013f;
+const int ADC_MAX = 1023; 
 const int  pinNum     = 20;       // hall effect sensor pin
 const int PULSES_PER_REV = 1;  // Change if more than one pulse per revolution
 
@@ -42,10 +49,9 @@ volatile uint32_t pulseCount = 0;
 bool bnoReady = false;
 
 // should be around 12.5ms per sample (80Hz)
-#define HX711_1_SCK 41
-#define HX711_1_DAT 40
-#define HX711_2_SCK 39
-#define HX711_2_DAT 38
+
+
+
 // Initialization for HX711
 HX711 SG1;
 HX711 SG2;
@@ -56,11 +62,11 @@ double strain_reading_2;
 long strain_raw_1;
 long strain_raw_2;
 
-Adafruit_MLX90614 MLX_BRAKE = Adafruit_MLX90614();
+
 double brake_temp_ambient;
 double brake_temp;
-
-//Adafruit_BNO055 bno = Adafruit_BNO055(55, 0x28, &Wire1); // BNO055 object, 0x28 is the I2C address
+Adafruit_MLX90614 MLX_BRAKE = Adafruit_MLX90614();
+Adafruit_BNO08x bno08x(BNO085_RST);
 
 char Filename[32];
 File dataFile; // Instantiate the file
@@ -155,50 +161,101 @@ float readRPM()
 // }
 
 
-bool initBNO085()
-{
-  if (!bno08x.begin_I2C(0x4A, &Wire)) {
-    Serial.println("ERROR: BNO085 init failed.");
-    return false;
-  }
 
-  bno08x.enableReport(SH2_ACCELEROMETER);
-  bno08x.enableReport(SH2_GYROSCOPE_CALIBRATED);
-  bno08x.enableReport(SH2_ROTATION_VECTOR);
+bool enableBNO085Reports() {
+    bool accelOK = bno08x.enableReport(
+        SH2_ACCELEROMETER, 12500
+    );
 
-  Serial.println("BNO085 initialized.");
-  return true;
-}
+    bool gyroOK = bno08x.enableReport(
+        SH2_GYROSCOPE_CALIBRATED, 12500
+    );
 
-void readBNO085(float &ax, float &ay, float &az, float &gx, float &gy, float &gz)
-{
-  ax = 0.0f;
-  ay = 0.0f;
-  az = 0.0f;
-  gx = 0.0f;
-  gy = 0.0f;
-  gz = 0.0f;
-
-  sh2_SensorValue_t sensorValue;
-  while (bno08x.getSensorEvent(&sensorValue)) {
-    switch (sensorValue.sensorId) {
-      case SH2_ACCELEROMETER:
-        ax = sensorValue.un.accelerometer.x;
-        ay = sensorValue.un.accelerometer.y;
-        az = sensorValue.un.accelerometer.z;
-        break;
-
-      case SH2_GYROSCOPE_CALIBRATED:
-        gx = sensorValue.un.gyroscope.x;
-        gy = sensorValue.un.gyroscope.y;
-        gz = sensorValue.un.gyroscope.z;
-        break;
-
-      default:
-        break;
+    if (!accelOK || !gyroOK) {
+        Serial.println("ERROR: Failed to enable BNO085 reports");
+        return false;
     }
-  }
+
+    return true;
 }
+
+bool initBNO085() {
+    Serial.println("Starting BNO085 SPI...");
+
+    if (!bno08x.begin_SPI(
+            BNO085_CS,
+            BNO085_INT,
+            &SPI
+        )) {
+        Serial.println("ERROR: BNO085 SPI init failed!");
+        return false;
+    }
+
+    Serial.println("BNO085 SPI initialized!");
+
+    if (!enableBNO085Reports()) {
+        return false;
+    }
+
+    Serial.println("BNO085 reports enabled!");
+    return true;
+}
+
+
+
+void readBNO085(float &ax, float &ay, float &az,
+                float &gx, float &gy, float &gz)
+{
+    static float lastAx = 0.0f;
+    static float lastAy = 0.0f;
+    static float lastAz = 0.0f;
+
+    static float lastGx = 0.0f;
+    static float lastGy = 0.0f;
+    static float lastGz = 0.0f;
+
+    // Reconfigure reports if BNO085 resets
+    if (bno08x.wasReset()) {
+        Serial.println("BNO085 reset detected!");
+
+        if (!enableBNO085Reports()) {
+            Serial.println("Failed to restore sensor reports");
+            bnoReady = false;
+            return;
+        }
+    }
+
+    sh2_SensorValue_t event;
+
+    while (bno08x.getSensorEvent(&event)) {
+        switch (event.sensorId) {
+
+            case SH2_ACCELEROMETER:
+                lastAx = event.un.accelerometer.x;
+                lastAy = event.un.accelerometer.y;
+                lastAz = event.un.accelerometer.z;
+                break;
+
+            case SH2_GYROSCOPE_CALIBRATED:
+                lastGx = event.un.gyroscope.x;
+                lastGy = event.un.gyroscope.y;
+                lastGz = event.un.gyroscope.z;
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    ax = lastAx;
+    ay = lastAy;
+    az = lastAz;
+
+    gx = lastGx;
+    gy = lastGy;
+    gz = lastGz;
+}
+
 
 void buildFilename()
 {
@@ -226,7 +283,7 @@ void startLogging(){
   }
 
   // set up file headers
-  dataFile.println("Time(ms),BrakePressure(PSI),AccelX(m/s^2),AccelY(m/s^2),AccelZ(m/s^2),GyroX(rad/s),GyroY(rad/s),GyroZ(rad/s),");
+  dataFile.println("Time(ms),BrakePressure(PSI),AccelX(m/s^2),AccelY(m/s^2),AccelZ(m/s^2),GyroX(rad/s),GyroY(rad/s),GyroZ(rad/s),BrakeTempAmbient(C),BrakeTemp(C)");
   dataFile.flush();
 
 
@@ -264,17 +321,29 @@ void setup()
     digitalPinToInterrupt(pinNum),
     hallPulse,
     FALLING); // triggers hallPulse() when pinNum goes from HIGH to LOW
-  Wire.setSCL(19);
-  Wire.setSDA(18);
-  Wire.setClock(350000);
+  
   while (!Serial && (millis() < 5000));
   // millis() returns number of ms since the board started running the program
   // essentially checks if the serial port is connected, and if not, it waits
   // empty loop until the port is connected or 5 seconds have passed (if there is no port connected, like if it's only powered by battery)
   Serial.println("TEENSY BOOTED");
-  Wire.begin(); // initializes I2C bus controller (since it's dedicated I2C, we don't need to specifiy pins)
+
+  // Initialize the I2C buses for other sensors
+  Wire.begin();
   Wire.setClock(100000);
   Wire2.begin();
+
+  // Configure both SPI devices' chip selects
+  pinMode(10, OUTPUT);         // LoRa chip select
+  digitalWrite(10, HIGH);
+
+  pinMode(BNO085_CS, OUTPUT);  // BNO085 chip select
+  digitalWrite(BNO085_CS, HIGH);
+
+  // Initialize shared SPI bus
+  SPI.begin();
+
+  Serial.println("Shared SPI bus initialized");
 
   // SD Card initialization
   if (!SD.begin(BUILTIN_SDCARD)) // same as above
@@ -369,14 +438,9 @@ void loop()
 
     int raw = analogRead(PIN);
 
-    float vPin = raw * VREF / 4095.0f;
-    float vSensor = vPin * DIV_RATIO;
-
-    float brakePSI = (vSensor - V_MIN)
-                    / (V_MAX - V_MIN)
-                    * PSI_MAX;
-
-    brakePSI = constrain(brakePSI, 0.0f, PSI_MAX);
+    float v_sensor = (raw * VREF / ADC_MAX) / DIV_RATIO;   // algebra
+    float p_bar = PN * (v_sensor / V_MAX - 0.1) / 0.8 - ATM;  // datasheet equation, assuming we want gauge pressure
+    float brakePSI = p_bar * 14.5038; // conversion
 
     float ax = 0.0f;
     float ay = 0.0f;
