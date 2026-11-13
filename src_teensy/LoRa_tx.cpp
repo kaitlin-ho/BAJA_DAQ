@@ -33,7 +33,7 @@ bool loraTxInit(){
     return true;
 }
 
-void loraTxUpdate(uint32_t t_ms, float brakePSI, float ax, float ay, float az, float gx, float gy, float gz){
+void loraTxUpdate(uint32_t t_ms, float brakePSI, float ax, float ay, float az, float gx, float gy, float gz, double brake_temp_ambient, double brake_temp){
 
     if (!ready || (t_ms - lastSend < interval_ms)) return; // lora not ready
     lastSend = t_ms; // tracking time last packet was sent 
@@ -49,6 +49,8 @@ void loraTxUpdate(uint32_t t_ms, float brakePSI, float ax, float ay, float az, f
     p.wx = gx;
     p.wy = gy;
     p.wz = gz;
+    p.brake_temp_ambient = brake_temp_ambient;
+    p.brake_temp = brake_temp;
 
     bool sent = rf95.send((uint8_t*)&p, sizeof(p)); // p must be of data type uint8_t
     Serial.println("Packet sending...");

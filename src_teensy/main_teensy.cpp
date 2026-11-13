@@ -226,7 +226,7 @@ void startLogging(){
   }
 
   // set up file headers
-  dataFile.println("Time(ms),BrakePressure(PSI),AccelX(m/s^2),AccelY(m/s^2),AccelZ(m/s^2),GyroX(rad/s),GyroY(rad/s),GyroZ(rad/s)");
+  dataFile.println("Time(ms),BrakePressure(PSI),AccelX(m/s^2),AccelY(m/s^2),AccelZ(m/s^2),GyroX(rad/s),GyroY(rad/s),GyroZ(rad/s),");
   dataFile.flush();
 
 
@@ -438,10 +438,7 @@ void loop()
 
     // print new lines are wrong 
 
-    Serial.println("Ambient Temp (F): ");
-    Serial.print(brake_temp_ambient);
-    Serial.println("Brake Temp (F): ");
-    Serial.print(brake_temp);
+   
 
     // Write readings to SD card
     dataFile.print(timeMs);
@@ -458,8 +455,11 @@ void loop()
     dataFile.print(",");
     dataFile.print(gy, 3);
     dataFile.print(",");
-    dataFile.println(gz, 3);
-
+    dataFile.print(gz, 3);
+    dataFile.print(",");
+    dataFile.print(brake_temp_ambient);
+    dataFile.print(",");
+    dataFile.println(brake_temp);
     // // Linear acceleration
     // dataFile.print(linearAccelData.acceleration.x, 3);
     // dataFile.print(",");
@@ -503,7 +503,7 @@ void loop()
     // Data Transmission
     if (++num_send >= 5){
       num_send = 0;
-      loraTxUpdate(timeMs, brakePSI, ax, ay, az, gx, gy, gz);
+      loraTxUpdate(timeMs, brakePSI, ax, ay, az, gx, gy, gz, brake_temp_ambient, brake_temp);
 
       // Give the radio time to receive a command after transmitting.
       uint32_t listenStart = millis();

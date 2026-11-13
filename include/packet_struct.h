@@ -17,5 +17,6 @@ struct __attribute__((packed)) packet {
     float wx;
     float wy;
     float wz;
+    double brake_temp_ambient;
+    double brake_temp;
 };
-    
