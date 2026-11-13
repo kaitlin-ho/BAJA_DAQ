@@ -1733,9 +1733,26 @@ these examples and explanations and extend them to suit your needs.
  #define ATOMIC_BLOCK_START { uint32_t __savedPS = xt_rsil(15);
  #define ATOMIC_BLOCK_END xt_wsr_ps(__savedPS);}
 #elif (RH_PLATFORM == RH_PLATFORM_ESP32)
-// jPerotto see hardware/esp32/1.0.4/tools/sdk/include/esp32/xtensa/xruntime.h
- #define ATOMIC_BLOCK_START uint32_t volatile register ilevel = XTOS_DISABLE_ALL_INTERRUPTS;
- #define ATOMIC_BLOCK_END XTOS_RESTORE_INTLEVEL(ilevel);
+
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+
+  #include <freertos/FreeRTOS.h>
+  #include <freertos/portmacro.h>
+
+  inline portMUX_TYPE& radioheadMutex() {
+      static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+      return mux;
+  }
+
+  #define ATOMIC_BLOCK_START portENTER_CRITICAL(&radioheadMutex());
+  #define ATOMIC_BLOCK_END   portEXIT_CRITICAL(&radioheadMutex());
+
+#else
+
+  #define ATOMIC_BLOCK_START uint32_t volatile register ilevel = XTOS_DISABLE_ALL_INTERRUPTS;
+  #define ATOMIC_BLOCK_END XTOS_RESTORE_INTLEVEL(ilevel);
+3
+#endif
 #else 
  // TO BE DONE:
  #define ATOMIC_BLOCK_START

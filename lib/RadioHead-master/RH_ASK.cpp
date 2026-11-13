@@ -5,6 +5,9 @@
 
 #include <RH_ASK.h>
 #include <RHCRC.h>
+#if (RH_PLATFORM == RH_PLATFORM_ESP32)
+#include <esp_arduino_version.h>
+#endif
 
 #if (!defined(__SAMD51__) && (!defined(ARDUINO_ARCH_NRF52))) 
 
@@ -524,11 +527,20 @@ void RH_ASK::timerSetup()
     timer0_write(ESP.getCycleCount() + _timerIncrement);
 //    timer0_write(ESP.getCycleCount() + 41660000);
 #elif (RH_PLATFORM == RH_PLATFORM_ESP32)
-    void RH_INTERRUPT_ATTR esp32_timer_interrupt_handler(); // Forward declaration
-    timer = timerBegin(0, 80, true); // Alarm value will be in in us
-    timerAttachInterrupt(timer, &esp32_timer_interrupt_handler, true);
-    timerAlarmWrite(timer, 1000000 / _speed / 8, true);
-    timerAlarmEnable(timer);
+    void RH_INTERRUPT_ATTR esp32_timer_interrupt_handler();
+
+    #if ESP_ARDUINO_VERSION_MAJOR >= 3
+        // ESP32-C3 / Arduino-ESP32 3.x
+        timer = timerBegin(1000000);
+        timerAttachInterrupt(timer, &esp32_timer_interrupt_handler);
+        timerAlarm(timer, 1000000UL / ((uint32_t)_speed * 8UL), true, 0);
+    #else
+        // Older ESP32 Arduino framework
+        timer = timerBegin(0, 80, true);
+        timerAttachInterrupt(timer, &esp32_timer_interrupt_handler, true);
+        timerAlarmWrite(timer, 1000000UL / ((uint32_t)_speed * 8UL), true);
+        timerAlarmEnable(timer);
+    #endif
 #endif
 
 }

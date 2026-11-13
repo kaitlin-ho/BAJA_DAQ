@@ -7,9 +7,8 @@
 #define CMD_ACKNOLWEDGED 0x03 // 3, command received 
 
 
-struct __attribute((packed)) packet{
-    uint16_t seq_no; // Sequence number, 2 bytes, using unsigned 
-    uint32_t t_ms; //4 bytes
-    float ax, ay, az, wx, wy, wz; // 4 bytes each
-    // total bytes: 30
+struct __attribute__((packed)) packet {
+    uint16_t seq_no;
+    uint32_t t_ms;
+    float brakePSI;
 };
