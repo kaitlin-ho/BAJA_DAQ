@@ -250,9 +250,7 @@ static void sendData(WiFiClient& client) {
            "\"wx\":%.3f,\"wy\":%.3f,\"wz\":%.3f}",
            sampling ? "true" : "false",
            (unsigned long)latest.t_ms,
-           latest.ax, latest.ay, latest.az,
-           latest.wx, latest.wy, latest.wz);
-
+           latest.brakePSI);
   client.println("HTTP/1.1 200 OK");
   client.println("Content-Type: application/json");
   client.println("Cache-Control: no-store");

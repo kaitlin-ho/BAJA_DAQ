@@ -1,5 +1,5 @@
-#include "mpu.h"
-#include <Adafruit_MPU6050.h>
+/*#include "mpu.h"
+#include "Adafruit_MPU6050.h"
 #include <Adafruit_Sensor.h>
 
 static Adafruit_MPU6050 mpu;
@@ -22,3 +22,4 @@ void readMPU(float &ax, float &ay, float &az,
   wy = gyro.gyro.y;
   wz = gyro.gyro.z;
 }
+*/
