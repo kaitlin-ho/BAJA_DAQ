@@ -8,6 +8,7 @@
 #include "LoRa_tx.h"
 #include "packet_struct.h"
 #include <HX711.h>
+#include "Adafruit_MLX90614.h"
 
 // Rapid JSON library
 #include "rapidjson/document.h"
@@ -29,6 +30,10 @@ double strain_reading_1;
 double strain_reading_2;
 long strain_raw_1;
 long strain_raw_2;
+
+Adafruit_MLX90614 MLX_BRAKE = Adafruit_MLX90614();
+double brake_temp_ambient;
+double brake_temp;
 
 char Filename[32];
 File dataFile; // Instantiate the file
@@ -143,6 +148,7 @@ void setup()
   // empty loop until the port is connected or 5 seconds have passed (if there is no port connected, like if it's only powered by battery)
 
   Wire.begin(); // initializes I2C bus controller (since it's dedicated I2C, we don't need to specifiy pins)
+  Wire2.begin();
 
   // MPU6050 initialization
   if (!initMPU()) // check if it's initialized properly
@@ -158,7 +164,11 @@ void setup()
     while (true) delay(1000);
   }
 
-  // Initialize JSON file 
+  // Initialize MLX Sensor, Brakes
+  if (!MLX_BRAKE.begin(0x5A, &Wire2)){
+    Serial.println("ERROR: MLX_BRAKE init failed.");
+    while (true) delay(1000);
+  }
 
 
   // LoRA initialization
@@ -170,12 +180,13 @@ void setup()
     Serial.println("LoRa init SUCCESSFUL");
   }
 
-  // HX711 intialization 
-  SG1.begin(HX711_1_DAT, HX711_1_SCK);
-  SG2.begin(HX711_2_DAT, HX711_2_SCK);
-  SG1.tare(10); // tares by reading 10 values
-  SG2.tare(10); 
+//   // HX711 intialization 
+//   SG1.begin(HX711_1_DAT, HX711_1_SCK);
+//   SG2.begin(HX711_2_DAT, HX711_2_SCK);
+//   SG1.tare(10); // tares by reading 10 values
+//   SG2.tare(10); 
 
+  Serial.println("SETUP DONE");
 }
 
 
@@ -223,36 +234,40 @@ void loop()
 
     // STRAIN -------------------------------------------------
     
-    if (SG1.is_ready() & SG2.is_ready()){
+    // if (SG1.is_ready() & SG2.is_ready()){
 
-      strain_raw_1 = SG1.read();
-      strain_raw_2 = SG2.read();
+    //   strain_raw_1 = SG1.read();
+    //   strain_raw_2 = SG2.read();
 
-      strain_reading_1 = SG1.get_value();
-      strain_reading_2 = SG2.get_value();
+    //   strain_reading_1 = SG1.get_value();
+    //   strain_reading_2 = SG2.get_value();
 
-      Serial.printf("Raw Reading for SG1: %ld \n", strain_raw_1);
-      Serial.printf("Raw Reading for SG2: %ld \n", strain_raw_2);
-    }
-    else{
-      Serial.println("Strain Gauges Not Ready");
-    }
+    //   Serial.printf("Raw Reading for SG1: %ld \n", strain_raw_1);
+    //   Serial.printf("Raw Reading for SG2: %ld \n", strain_raw_2);
+    // }
+    // else{
+    //   Serial.println("Strain Gauges Not Ready");
+    // }
+
+    // Temperature, BRAKES
+    brake_temp_ambient = MLX_BRAKE.readAmbientTempF();
+    brake_temp = MLX_BRAKE.readObjectTempF();
 
     // BY CHAT ===========================================================
-    float bridgeRatio = (float)strain_reading_1 / (16777216.0 * adc_gain);
+    // float bridgeRatio = (float)strain_reading_1 / (16777216.0 * adc_gain);
 
-    float strain = bridgeRatio / GF;
+    // float strain = bridgeRatio / GF;
 
-    float microstrain = strain * 1000000.0f;
+    // float microstrain = strain * 1000000.0f;
 
-    Serial.print("Strain: ");
-    Serial.print(microstrain, 2);
-    Serial.println(" microstrain");
+    // Serial.print("Strain: ");
+    // Serial.print(microstrain, 2);
+    // Serial.println(" microstrain");
 
     unsigned long timeMs = millis();
 
-    Serial.print("Time(ms)=");
-    Serial.println(timeMs);
+    // Serial.print("Time(ms)=");
+    // Serial.println(timeMs);
     // Serial.print("a_x=");
     // Serial.print(ax, 3);
     // Serial.print(",a_y=");
@@ -265,6 +280,13 @@ void loop()
     // Serial.print(wy, 3);
     // Serial.print(",w_z=");
     // Serial.println(wz, 3);
+
+    // print new lines are wrong 
+
+    Serial.println("Ambient Temp (F): ");
+    Serial.print(brake_temp_ambient);
+    Serial.println("Brake Temp (F): ");
+    Serial.print(brake_temp);
 
     dataFile.print(timeMs);
     dataFile.print(",");
@@ -297,8 +319,5 @@ void loop()
   }
 
   dataFile.flush(); // flushes data to the SD card (basically ensures data isn't lost if power is lost)
-
-
-
 
 }
