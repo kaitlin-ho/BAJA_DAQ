@@ -11,4 +11,11 @@ struct __attribute__((packed)) packet {
     uint16_t seq_no;
     uint32_t t_ms;
     float brakePSI;
+    float ax;
+    float ay;
+    float az;
+    float wx;
+    float wy;
+    float wz;
 };
+    

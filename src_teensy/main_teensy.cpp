@@ -10,8 +10,12 @@
 #include "LoRa_tx.h"
 #include "packet_struct.h"
 #include "run_index.h"
+#include "Adafruit_BNO08x.h"
 
 #define SAMPLE_RATE_HZ 80 
+
+Adafruit_BNO08x bno08x(1);
+sh2_SensorValue_t sensorValue;
 
 const int   PIN        = 26;       // A12
 const float VREF       = 3.3f;     // Teensy ADC reference
@@ -28,7 +32,7 @@ const uint32_t RPM_TIMEOUT_US = 1000000; // Zero RPM after 1 second
 volatile uint32_t lastPulseUs = 0;
 volatile uint32_t pulsePeriodUs = 0;
 volatile uint32_t pulseCount = 0;
-
+bool bnoReady = false;
 
 // should be around 12.5ms per sample (80Hz)
 
@@ -76,28 +80,27 @@ void hallPulse()
     pulseCount++;
 }
 
-// float readRPM()
-// {
-//   unit32_t last;
-//   unit32_t period;
+float readRPM()
+{
+  uint32_t last;
+  uint32_t period;
 
-//   NoInterrupts();
-//   last = lastPulseUs;
-//   period = pulsePeriodUs;
-//   Interrupts();
+  noInterrupts();
+  last = lastPulseUs;
+  period = pulsePeriodUs;
+  interrupts();
 
-//   unit32_t now = micros();
+  uint32_t now = micros();
 
-//       if (last == 0 ||
-//         period == 0 ||
-//         (uint32_t)(now - last) > RPM_TIMEOUT_US) {
-//         return 0.0f;
-//     }
+      if (last == 0 ||
+        period == 0 ||
+        (uint32_t)(now - last) > RPM_TIMEOUT_US) {
+        return 0.0f;
+    }
 
-//     return 60000000.0f /
-//            (period * PULSES_PER_REV);
-
-// }
+    return 60000000.0f /
+           (period * PULSES_PER_REV);
+}
 
 // // LED Blinking, flags since we cannot use delay() in the main loop (it would interfere with the sampling rate)
 // const int ledPin = 2;
@@ -128,6 +131,51 @@ void hallPulse()
 // }
 
 
+bool initBNO085()
+{
+  if (!bno08x.begin_I2C(0x4A, &Wire)) {
+    Serial.println("ERROR: BNO085 init failed.");
+    return false;
+  }
+
+  bno08x.enableReport(SH2_ACCELEROMETER);
+  bno08x.enableReport(SH2_GYROSCOPE_CALIBRATED);
+  bno08x.enableReport(SH2_ROTATION_VECTOR);
+
+  Serial.println("BNO085 initialized.");
+  return true;
+}
+
+void readBNO085(float &ax, float &ay, float &az, float &gx, float &gy, float &gz)
+{
+  ax = 0.0f;
+  ay = 0.0f;
+  az = 0.0f;
+  gx = 0.0f;
+  gy = 0.0f;
+  gz = 0.0f;
+
+  sh2_SensorValue_t sensorValue;
+  while (bno08x.getSensorEvent(&sensorValue)) {
+    switch (sensorValue.sensorId) {
+      case SH2_ACCELEROMETER:
+        ax = sensorValue.un.accelerometer.x;
+        ay = sensorValue.un.accelerometer.y;
+        az = sensorValue.un.accelerometer.z;
+        break;
+
+      case SH2_GYROSCOPE_CALIBRATED:
+        gx = sensorValue.un.gyroscope.x;
+        gy = sensorValue.un.gyroscope.y;
+        gz = sensorValue.un.gyroscope.z;
+        break;
+
+      default:
+        break;
+    }
+  }
+}
+
 void buildFilename()
 {
   strcpy(Filename, "sample_accel.csv"); // copies the string "sample_accel.csv" into Filename
@@ -143,7 +191,7 @@ void buildFilename()
 // tells the teensy to start logging data
 void startLogging(){
   buildFilename();
-
+  
   dataFile = SD.open(Filename, FILE_WRITE); //open the file
   // check if it exists, then creates it if it doesn't
   if (!dataFile)
@@ -153,10 +201,9 @@ void startLogging(){
   }
 
   // set up file headers
-  dataFile.println("Time(ms),BrakePressure(PSI)");
+  dataFile.println("Time(ms),BrakePressure(PSI),AccelX(m/s^2),AccelY(m/s^2),AccelZ(m/s^2),GyroX(rad/s),GyroY(rad/s),GyroZ(rad/s)");
   dataFile.flush();
 
-  Serial.println("Logging BNO055 data...");
 
   // start sampling timer
   sampleTimer.begin(SampleNow, 1000000UL / SAMPLE_RATE_HZ);
@@ -181,11 +228,9 @@ void stopLogging(){
 
 void setup()
 {
-
-
   // initializes serial communication, Serial.bein(baud)
   Serial.begin(115200); //baud rate: rate at which information is transferred, 115200 is standard in UART (like TX/RX lines), Teensy has physical UART pins
-  // Note: baud rate must match for both the sender and reciever 
+  // Note: baud rate must match for both the sender and reciever
   while (!Serial && millis() < 3000) {}
   analogReadResolution(12);
   analogReadAveraging(16);
@@ -194,17 +239,16 @@ void setup()
     digitalPinToInterrupt(pinNum),
     hallPulse,
     FALLING); // triggers hallPulse() when pinNum goes from HIGH to LOW
-  pinMode(16, INPUT);
-  pinMode(17, INPUT);
-
+  Wire.setSCL(19);
+  Wire.setSDA(18);
+  Wire.setClock(350000);
   while (!Serial && (millis() < 5000));
   // millis() returns number of ms since the board started running the program
   // essentially checks if the serial port is connected, and if not, it waits
   // empty loop until the port is connected or 5 seconds have passed (if there is no port connected, like if it's only powered by battery)
   Serial.println("TEENSY BOOTED");
   Wire.begin(); // initializes I2C bus controller (since it's dedicated I2C, we don't need to specifiy pins)
-
-
+  Wire.setClock(100000);
   // SD Card initialization
   if (!SD.begin(BUILTIN_SDCARD)) // same as above
   {
@@ -220,6 +264,17 @@ void setup()
   }
   else{
     Serial.println("LoRa init SUCCESSFUL");
+  }
+
+  Serial.println("Initializing BNO085...");
+
+  bnoReady = initBNO085();
+
+  if (!bnoReady) {
+      Serial.println("WARNING: BNO085 unavailable.");
+      Serial.println("Continuing with brake pressure and LoRa.");
+  } else {
+      Serial.println("BNO085 ready!");
   }
 
 }
@@ -281,32 +336,35 @@ void loop()
                     * PSI_MAX;
 
     brakePSI = constrain(brakePSI, 0.0f, PSI_MAX);
-     // instantiate variables for acceleration and angular velocity
 
-    // sensors_event_t orientationData, linearAccelData, gyroData; 
-    // bno.getEvent(&orientationData, Adafruit_BNO055::VECTOR_EULER);
-    // bno.getEvent(&linearAccelData, Adafruit_BNO055::VECTOR_LINEARACCEL);
-    // bno.getEvent(&gyroData, Adafruit_BNO055::VECTOR_GYROSCOPE);
-
-    /*std::tuple<float, float, float, float, float, float> center_scale = calculate_center_scale(-9.32988, 10.38357, -9.93997, 9.63586, -11.0305, 9.19797);
-    float c_x = std::get<0>(center_scale);
-    float Q_x = std::get<1>(center_scale);
-    float c_y = std::get<2>(center_scale);
-    float Q_y = std::get<3>(center_scale);
-    float c_z = std::get<4>(center_scale);
-    float Q_z = std::get<5>(center_scale);
-
-    ax = calibrate_acceleration(ax, c_x, Q_x);
-    ay = calibrate_acceleration(ay, c_y, Q_y);
-    az = calibrate_acceleration(az, c_z, Q_z); */
+    float ax = 0.0f;
+    float ay = 0.0f;
+    float az = 0.0f;
+    float gx = 0.0f;
+    float gy = 0.0f;
+    float gz = 0.0f;
+    if (bnoReady){
+      readBNO085(ax, ay, az, gx, gy, gz);
+    }
 
     unsigned long timeMs = millis();
 
     // Write readings to SD card
     dataFile.print(timeMs);
     dataFile.print(",");
-
-    dataFile.println(brakePSI, 1);
+    dataFile.print(brakePSI, 1);
+    dataFile.print(",");
+    dataFile.print(ax, 3);
+    dataFile.print(",");
+    dataFile.print(ay, 3);
+    dataFile.print(",");
+    dataFile.print(az, 3);
+    dataFile.print(",");
+    dataFile.print(gx, 3);
+    dataFile.print(",");
+    dataFile.print(gy, 3);
+    dataFile.print(",");
+    dataFile.println(gz, 3);
 
     // // Linear acceleration
     // dataFile.print(linearAccelData.acceleration.x, 3);
@@ -343,7 +401,7 @@ void loop()
     // Data Transmission
     if (++num_send >= 5){
       num_send = 0;
-      loraTxUpdate(timeMs, brakePSI);
+      loraTxUpdate(timeMs, brakePSI, ax, ay, az, gx, gy, gz);
 
       // Give the radio time to receive a command after transmitting.
       uint32_t listenStart = millis();
